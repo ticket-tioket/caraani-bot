@@ -11,6 +11,21 @@ on:
         description: "パスワード"
         required: true
         type: string
+      event_title:
+        description: "イベント"
+        required: true
+        type: choice
+        default: "13th個別お話し会"
+        options:
+          - "13th個別お話し会"
+          - "13thオンラインイベント"
+          - "13thツーショット撮影会"
+          - "≠MEスプリングパーティー"
+      reception_label:
+        description: "受付(トップページのボタンの文字)"
+        required: true
+        default: "3次受付"
+        type: string
       target_name:
         description: "対象メンバー名"
         required: true
@@ -44,6 +59,8 @@ jobs:
     env:
       CARAANI_ID: ${{ inputs.login_id }}
       CARAANI_PASSWORD: ${{ inputs.password }}
+      EVENT_TITLE: ${{ inputs.event_title }}
+      RECEPTION_LABEL: ${{ inputs.reception_label }}
       TARGET_NAME: ${{ inputs.target_name }}
       QUANTITY: ${{ inputs.quantity }}
       ROUNDS: ${{ inputs.rounds }}
