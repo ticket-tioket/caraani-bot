@@ -1,0 +1,60 @@
+name: apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      login_id:
+        description: "メールアドレス"
+        required: true
+        type: string
+      password:
+        description: "パスワード"
+        required: true
+        type: string
+      target_name:
+        description: "対象メンバー名"
+        required: true
+        default: "尾木波菜"
+        type: string
+      quantity:
+        description: "枚数(1〜5)"
+        required: true
+        default: "5"
+        type: string
+      dry_run:
+        description: "テスト実行(確認画面で止める)。本番はチェックを外す"
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      CARAANI_ID: ${{ inputs.login_id }}
+      CARAANI_PASSWORD: ${{ inputs.password }}
+      TARGET_NAME: ${{ inputs.target_name }}
+      QUANTITY: ${{ inputs.quantity }}
+      DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+    steps:
+      - name: 入力値をログ上で伏せる
+        run: |
+          echo "::add-mask::$CARAANI_ID"
+          echo "::add-mask::$CARAANI_PASSWORD"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - name: 申し込み実行
+        run: python apply.py
+      - name: スクリーンショットを保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-result
+          path: |
+            login_*.png
+            apply_*.png
+          if-no-files-found: ignore
