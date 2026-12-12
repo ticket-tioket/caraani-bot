@@ -6,8 +6,13 @@
   CARAANI_ID / CARAANI_PASSWORD : ログイン情報(なければ実行時に入力)
   EVENT_TITLE : イベント名 (既定: 13th個別お話し会)
   RECEPTION_LABEL : 受付ボタンの文字 (既定: 3次受付)
-  TARGET_NAME : 対象メンバー名 (既定: 尾木波菜)
-  QUANTITY    : 枚数 (既定: 5)
+  ORDERS      : 申込内容。メンバーごとに「名前:部:枚数」を , で区切って複数指定
+                例) 尾木波菜:3+4:5,鈴木瞳美:4:3,櫻井もも
+                  部は 3+4 のように + でつなぐ。省略または「全部」なら全ての部。
+                  枚数を省略すると QUANTITY を使う。
+  QUANTITY    : 枚数の既定値 (既定: 5)
+  DATES       : 日程の絞り込み 例) 2/21,3/22 (空欄なら全日程)
+  TARGET_NAME : (旧) 対象メンバー名。ORDERS が空のときだけ使う
   DRY_RUN     : "1" なら確認画面まで進んで止まる(申込は確定しない)
   ROUNDS      : 何周繰り返すか (既定: 1)。ログインは1回だけ。
   INTERVAL    : 周と周の間の待ち時間・秒 (既定: 2)
@@ -17,8 +22,10 @@
 失敗した場合は、その時点の画面 apply_XX_ERROR.png とエラー内容がログに残る。
 """
 import os
+import re
 import sys
 import traceback
+import unicodedata
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 from login import login, get_credentials, is_human_check
 
@@ -26,11 +33,47 @@ TOP_URL = "https://not-equal-me.chara-ani.com/"
 EVENT_TITLE = os.environ.get("EVENT_TITLE", "13th個別お話し会")       # トップページのイベント名
 RECEPTION_LABEL = os.environ.get("RECEPTION_LABEL", "3次受付")         # 押す受付ボタンの文字
 TARGET_NAME = os.environ.get("TARGET_NAME", "尾木波菜")
-QUANTITY = os.environ.get("QUANTITY", "5")
+QUANTITY = os.environ.get("QUANTITY", "5") or "5"
+ORDERS_SPEC = os.environ.get("ORDERS", "").strip() or TARGET_NAME
+DATES_SPEC = os.environ.get("DATES", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
 ROUNDS = max(1, int(os.environ.get("ROUNDS", "1") or "1"))      # 何周するか
 INTERVAL = float(os.environ.get("INTERVAL", "2") or "2")         # 周と周の間の待ち時間(秒)
 DONE_WORDS = ["申込が完了", "申し込みが完了", "受け付けました", "受付が完了", "完了しました", "ありがとうございました"]
+
+def norm(t: str) -> str:
+    """全角/半角のゆれをそろえる(例: 全角数字、全角括弧)"""
+    return unicodedata.normalize("NFKC", t)
+
+
+def parse_orders(spec: str, default_qty: str):
+    """「名前:部:枚数」を , で区切った文字列を [(名前, 部のリスト or None, 枚数)] にする"""
+    orders = []
+    for chunk in re.split(r"[,、，\n]", spec):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        fields = [f.strip() for f in re.split(r"[:：]", chunk)]
+        name = norm(fields[0])
+        parts = None
+        if len(fields) >= 2 and fields[1] and norm(fields[1]).lower() not in ("全部", "全て", "all"):
+            ps = []
+            for p in re.split(r"[+＋/・]", fields[1]):
+                p = norm(p).replace("第", "").replace("部", "").strip()
+                if p:
+                    ps.append(p)
+            parts = ps or None
+        qty = norm(fields[2]) if len(fields) >= 3 and fields[2] else norm(default_qty)
+        orders.append((name, parts, qty))
+    return orders
+
+
+def parse_dates(spec: str):
+    return [norm(d).strip() for d in re.split(r"[,、，\n]", spec) if d.strip()]
+
+
+ORDERS = parse_orders(ORDERS_SPEC, QUANTITY)
+DATES = parse_dates(DATES_SPEC)
 
 _counter = 0
 _round = 1
@@ -174,23 +217,53 @@ def run(page) -> bool:
         print("[失敗] 「抽選申込ページへ」を押しても次のページに進めません。")
         return False
 
-    # 4. 対象メンバーの枚数選択(完売していない=selectがある枠のみ)
+    # 4. メンバー・部・枚数の選択(完売していない=selectがある枠のみ)
     page.wait_for_selector(".p-lottery-form__result-item", timeout=15000)
-    items = page.locator(".p-lottery-form__result-item").filter(has_text=TARGET_NAME).filter(
-        has=page.locator("select")
-    )
-    n = items.count()
-    if n == 0:
+    print("申込内容の指定:")
+    for name, parts, qty in ORDERS:
+        print(f"  {name} / 部: {'+'.join(parts) if parts else '全部'} / {qty}枚")
+    if DATES:
+        print(f"  日程: {', '.join(DATES)}")
+    all_items = page.locator(".p-lottery-form__result-item")
+    selected = []      # (タイトル, 枚数)
+    soldout = []       # 指定に合うが完売の枠
+    matched_orders = set()
+    for i in range(all_items.count()):
+        item = all_items.nth(i)
+        title = item.locator(".p-lottery-form__result-title").inner_text().strip()
+        t = norm(title)
+        if DATES and not any(t.startswith(d + "(") or t.startswith(d + "（") for d in DATES):
+            continue
+        for idx, (name, parts, qty) in enumerate(ORDERS):
+            if name not in t:
+                continue
+            if parts and not any(f"第{p}部" in t for p in parts):
+                continue
+            matched_orders.add(idx)
+            if item.locator("select").count() == 0:
+                soldout.append(title)
+            else:
+                try:
+                    item.locator("select").select_option(qty)
+                    selected.append((title, qty))
+                    print(f"  選択: {title} → {qty}枚")
+                except Exception as e:
+                    print(f"  [選択失敗] {title} → {qty}枚 ({str(e).splitlines()[0]})")
+            break  # 1つの枠には最初に合致した指定だけを使う
+    if soldout:
+        print(f"完売で選べなかった枠: {len(soldout)}件")
+        for t_ in soldout:
+            print(f"    完売: {t_}")
+    for idx, (name, parts, qty) in enumerate(ORDERS):
+        if idx not in matched_orders:
+            print(f"[注意] 指定「{name} / 部: {'+'.join(parts) if parts else '全部'}」に合う枠がページにありません。")
+    if not selected:
         snap(page, "ERROR_no_target_items")
         dump_state(page)
-        print(f"[失敗] {TARGET_NAME} の申し込み可能な枠が見つかりません(全て完売の可能性)。")
+        print("[失敗] 申し込み可能な枠を1つも選べませんでした(全て完売、または指定の書き方の違い)。")
         return False
-    print(f"{TARGET_NAME} の申込可能枠: {n}件 → 各 {QUANTITY} 枚を選択します")
-    for i in range(n):
-        item = items.nth(i)
-        title = item.locator(".p-lottery-form__result-title").inner_text()
-        item.locator("select").select_option(QUANTITY)
-        print(f"  選択: {title} → {QUANTITY}枚")
+    total = sum(int(q) for _, q in selected)
+    print(f"選択した枠: {len(selected)}件 / 合計 {total} 枚")
     snap(page, "quantity_selected")
 
     # 5. 確認画面へ
@@ -199,10 +272,14 @@ def run(page) -> bool:
     settle(page)
     snap(page, "confirm_page")
     body = page.inner_text("body")
-    if TARGET_NAME not in body:
+    missing = [t_ for t_, _ in selected if norm(t_) not in norm(body)]
+    if missing:
         dump_state(page)
-        print("[失敗] 確認画面に対象メンバーが表示されていません。")
+        print(f"[失敗] 確認画面に表示されていない枠があります({len(missing)}件):")
+        for t_ in missing[:10]:
+            print(f"    {t_}")
         return False
+    print(f"確認画面で {len(selected)} 件の枠を確認しました。")
     print("確認画面に到達しました。")
 
     if DRY_RUN:
