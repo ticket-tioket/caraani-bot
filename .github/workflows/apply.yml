@@ -90,7 +90,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: playwright install --with-deps chromium
       - name: 申し込み実行
-        run: python apply.py
+        run: python -u apply.py
       - name: スクリーンショットを保存
         if: always()
         uses: actions/upload-artifact@v4
