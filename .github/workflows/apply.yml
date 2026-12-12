@@ -27,7 +27,7 @@ on:
         default: "3次受付"
         type: string
       slots:
-        description: "申込枠(申込枠セレクターで作った文字列を貼る。これを入れたら下の申込内容・日程は使われない)"
+        description: "申込枠(申込ランチャーが作る文字列。これを入れたら下の申込内容・日程は使われない)"
         required: false
         default: ""
         type: string
@@ -65,7 +65,7 @@ on:
 jobs:
   apply:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CARAANI_ID: ${{ inputs.login_id }}
       CARAANI_PASSWORD: ${{ inputs.password }}
