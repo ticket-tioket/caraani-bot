@@ -36,5 +36,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: login-result
-          path: login_result.png
+          path: login_*.png
           if-no-files-found: ignore
