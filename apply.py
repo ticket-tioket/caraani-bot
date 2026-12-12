@@ -111,12 +111,13 @@ def run(page) -> bool:
     print(f"同意チェックの状態: {cb.is_checked()}")
     snap(page, "agree_checked")
     print("「抽選申込ページへ」を押します...")
-    btn = page.locator("a.p-lottery-form__entry-btn--arrow")
+    btn = page.locator("a.p-lottery-form__entry-btn--arrow").filter(has_text="抽選申込ページへ")
     print("ボタンの状態:", btn.evaluate("el => el.outerHTML.slice(0, 300)"))
     btn.scroll_into_view_if_needed()
     try:  # ボタンが押せる状態(pointer-events が無効でない)になるのを待つ
         page.wait_for_function(
-            "() => { const e = document.querySelector('a.p-lottery-form__entry-btn--arrow');"
+            "() => { const e = [...document.querySelectorAll('a.p-lottery-form__entry-btn--arrow')]"
+            ".find(a => a.textContent.includes('抽選申込ページへ'));"
             " return e && getComputedStyle(e).pointerEvents !== 'none'; }",
             timeout=5000,
         )
@@ -174,7 +175,7 @@ def run(page) -> bool:
 
     # 5. 確認画面へ
     print("「確認画面へ」を押します...")
-    page.locator("a.p-lottery-form__entry-btn--confirm").click()
+    page.locator("a.p-lottery-form__entry-btn--confirm").filter(has_text="確認画面へ").click()
     settle(page)
     snap(page, "confirm_page")
     body = page.inner_text("body")
