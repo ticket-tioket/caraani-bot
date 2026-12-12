@@ -21,6 +21,16 @@ on:
         required: true
         default: "5"
         type: string
+      rounds:
+        description: "何周申し込むか"
+        required: true
+        default: "2"
+        type: string
+      interval:
+        description: "周と周の間の待ち時間(秒)"
+        required: true
+        default: "2"
+        type: string
       dry_run:
         description: "テスト実行(確認画面で止める)。本番はチェックを外す"
         required: true
@@ -30,11 +40,14 @@ on:
 jobs:
   apply:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       CARAANI_ID: ${{ inputs.login_id }}
       CARAANI_PASSWORD: ${{ inputs.password }}
       TARGET_NAME: ${{ inputs.target_name }}
       QUANTITY: ${{ inputs.quantity }}
+      ROUNDS: ${{ inputs.rounds }}
+      INTERVAL: ${{ inputs.interval }}
       DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
     steps:
       - name: 入力値をログ上で伏せる
