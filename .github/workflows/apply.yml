@@ -26,18 +26,23 @@ on:
         required: true
         default: "3次受付"
         type: string
+      slots:
+        description: "申込枠(申込枠セレクターで作った文字列を貼る。これを入れたら下の申込内容・日程は使われない)"
+        required: false
+        default: ""
+        type: string
       orders:
-        description: "申込内容 例) 尾木波菜:3+4:5,鈴木瞳美:4:3,櫻井もも (名前:部:枚数 を , で区切る。部・枚数は省略可)"
-        required: true
+        description: "申込内容(申込枠が空のとき用) 例) 尾木波菜:3+4:5,鈴木瞳美:4:3"
+        required: false
         default: "尾木波菜"
         type: string
       dates:
-        description: "日程の絞り込み 例) 2/21,3/22 (空欄なら全日程)"
+        description: "日程の絞り込み(申込内容用) 例) 2/21,3/22"
         required: false
         default: ""
         type: string
       quantity:
-        description: "枚数の既定値(1〜5)。申込内容で枚数を省略したメンバーに使う"
+        description: "枚数の既定値(申込内容で枚数を省略したとき用)"
         required: true
         default: "5"
         type: string
@@ -66,6 +71,7 @@ jobs:
       CARAANI_PASSWORD: ${{ inputs.password }}
       EVENT_TITLE: ${{ inputs.event_title }}
       RECEPTION_LABEL: ${{ inputs.reception_label }}
+      SLOTS: ${{ inputs.slots }}
       ORDERS: ${{ inputs.orders }}
       DATES: ${{ inputs.dates }}
       QUANTITY: ${{ inputs.quantity }}
