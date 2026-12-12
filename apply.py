@@ -6,6 +6,9 @@
   CARAANI_ID / CARAANI_PASSWORD : ログイン情報(なければ実行時に入力)
   EVENT_TITLE : イベント名 (既定: 13th個別お話し会)
   RECEPTION_LABEL : 受付ボタンの文字 (既定: 3次受付)
+  SLOTS       : 申込枠。専用ページ(申込枠セレクター)で作った文字列。
+                形式) 2/21|尾木波菜|1|幕張|5,3/22|鈴木瞳美|4|幕張|3
+                (日付|メンバー|部|会場|枚数 を , で区切る)。指定があれば ORDERS / DATES より優先。
   ORDERS      : 申込内容。メンバーごとに「名前:部:枚数」を , で区切って複数指定
                 例) 尾木波菜:3+4:5,鈴木瞳美:4:3,櫻井もも
                   部は 3+4 のように + でつなぐ。省略または「全部」なら全ての部。
@@ -36,6 +39,7 @@ TARGET_NAME = os.environ.get("TARGET_NAME", "尾木波菜")
 QUANTITY = os.environ.get("QUANTITY", "5") or "5"
 ORDERS_SPEC = os.environ.get("ORDERS", "").strip() or TARGET_NAME
 DATES_SPEC = os.environ.get("DATES", "").strip()
+SLOTS_SPEC = os.environ.get("SLOTS", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
 ROUNDS = max(1, int(os.environ.get("ROUNDS", "1") or "1"))      # 何周するか
 INTERVAL = float(os.environ.get("INTERVAL", "2") or "2")         # 周と周の間の待ち時間(秒)
@@ -72,8 +76,28 @@ def parse_dates(spec: str):
     return [norm(d).strip() for d in re.split(r"[,、，\n]", spec) if d.strip()]
 
 
+def parse_slots(spec: str):
+    """「日付|メンバー|部|会場|枚数」を , で区切った文字列を [(日付, 名前, [部], 会場, 枚数)] にする"""
+    out = []
+    for chunk in re.split(r"[,、，\n]", spec):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        f = [norm(x).strip() for x in chunk.split("|")]
+        if len(f) < 5:
+            raise ValueError(f"申込枠の書き方が違います: {chunk}(日付|メンバー|部|会場|枚数)")
+        date, name, part, venue, qty = f[:5]
+        out.append((date, name, [part.replace("第", "").replace("部", "")], venue, qty))
+    return out
+
+
 ORDERS = parse_orders(ORDERS_SPEC, QUANTITY)
 DATES = parse_dates(DATES_SPEC)
+if SLOTS_SPEC:
+    SPECS = parse_slots(SLOTS_SPEC)
+    DATES = []  # 申込枠を使うときは日程の絞り込みは使わない
+else:
+    SPECS = [(None, n, p, None, qv) for n, p, qv in ORDERS]
 
 _counter = 0
 _round = 1
@@ -219,9 +243,10 @@ def run(page) -> bool:
 
     # 4. メンバー・部・枚数の選択(完売していない=selectがある枠のみ)
     page.wait_for_selector(".p-lottery-form__result-item", timeout=15000)
-    print("申込内容の指定:")
-    for name, parts, qty in ORDERS:
-        print(f"  {name} / 部: {'+'.join(parts) if parts else '全部'} / {qty}枚")
+    print("申込内容の指定:" + ("(申込枠セレクターの指定)" if SLOTS_SPEC else ""))
+    for date, name, parts, venue, qty in SPECS:
+        print(f"  {(date + ' ') if date else ''}{name} / 部: {'+'.join(parts) if parts else '全部'}"
+              f"{(' / ' + venue) if venue else ''} / {qty}枚")
     if DATES:
         print(f"  日程: {', '.join(DATES)}")
     all_items = page.locator(".p-lottery-form__result-item")
@@ -234,10 +259,14 @@ def run(page) -> bool:
         t = norm(title)
         if DATES and not any(t.startswith(d + "(") or t.startswith(d + "（") for d in DATES):
             continue
-        for idx, (name, parts, qty) in enumerate(ORDERS):
+        for idx, (date, name, parts, venue, qty) in enumerate(SPECS):
             if name not in t:
                 continue
+            if date and not (t.startswith(date + "(") or t.startswith(date + "（")):
+                continue
             if parts and not any(f"第{p}部" in t for p in parts):
+                continue
+            if venue and ("@" + venue) not in t:
                 continue
             matched_orders.add(idx)
             if item.locator("select").count() == 0:
@@ -254,9 +283,10 @@ def run(page) -> bool:
         print(f"完売で選べなかった枠: {len(soldout)}件")
         for t_ in soldout:
             print(f"    完売: {t_}")
-    for idx, (name, parts, qty) in enumerate(ORDERS):
+    for idx, (date, name, parts, venue, qty) in enumerate(SPECS):
         if idx not in matched_orders:
-            print(f"[注意] 指定「{name} / 部: {'+'.join(parts) if parts else '全部'}」に合う枠がページにありません。")
+            print(f"[注意] 指定「{(date + ' ') if date else ''}{name} / 部: {'+'.join(parts) if parts else '全部'}"
+                  f"{(' / ' + venue) if venue else ''}」に合う枠がページにありません。")
     if not selected:
         snap(page, "ERROR_no_target_items")
         dump_state(page)
