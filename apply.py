@@ -193,8 +193,41 @@ def run(page) -> bool:
     if check_human(page, "確認画面"):
         return False
     print("「この内容で申込む」を押します...")
-    page.get_by_text("この内容で申込む").first.click()
-    settle(page, 2500)
+    submit = page.locator("a.p-lottery-form__entry-btn").filter(has_text="この内容で申込む")
+    print(f"申込ボタンの数: {submit.count()}")
+    if submit.count() == 0:
+        snap(page, "ERROR_submit_button_not_found")
+        dump_state(page)
+        print("[失敗] 「この内容で申込む」のボタンが見つかりません。")
+        return False
+    print("ボタンの状態:", submit.first.evaluate("el => el.outerHTML.slice(0, 300)"))
+    submit.first.scroll_into_view_if_needed()
+    snap(page, "before_submit")
+    url_before = page.url
+
+    def submitted():  # ボタンが消えた/見えなくなった/URLが変わったら、申込が進んだとみなす
+        try:
+            return submit.count() == 0 or (not submit.first.is_visible()) or page.url != url_before
+        except Exception:
+            return True
+
+    submit_methods = [
+        ("通常クリック", lambda: submit.first.click(timeout=5000)),
+        ("強制クリック", lambda: submit.first.click(force=True, timeout=5000)),
+        ("JSでクリック", lambda: submit.first.evaluate("el => el.click()")),
+    ]
+    for name, fn in submit_methods:
+        try:
+            fn()
+            print(f"  {name}: 実行しました")
+        except Exception as e:
+            print(f"  {name}: 失敗 ({str(e).splitlines()[0]})")
+            continue
+        settle(page, 3000)
+        if submitted():
+            print(f"  → {name} で申込が進みました(これ以上は押しません)")
+            break
+        print(f"  → {name} では画面が切り替わりませんでした")
     snap(page, "after_submit")
 
     # 7. 申込完了の確認
@@ -222,6 +255,12 @@ def main() -> int:
         context = browser.new_context(locale="ja-JP", viewport={"width": 1280, "height": 900})
         page = context.new_page()
         page.set_default_timeout(15000)
+
+        def on_dialog(d):  # 「申し込みますか?」などの確認ダイアログは「OK」にする
+            print(f"[ダイアログ] {d.type}: {d.message}")
+            d.accept()
+
+        page.on("dialog", on_dialog)
         try:
             ok = login(page, login_id, password) and run(page)
         except Exception:
