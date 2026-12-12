@@ -7,6 +7,8 @@
   TARGET_NAME : 対象メンバー名 (既定: 尾木波菜)
   QUANTITY    : 枚数 (既定: 5)
   DRY_RUN     : "1" なら確認画面まで進んで止まる(申込は確定しない)
+  ROUNDS      : 何周繰り返すか (既定: 1)。ログインは1回だけ。
+  INTERVAL    : 周と周の間の待ち時間・秒 (既定: 2)
   HEADED      : "1" でブラウザを表示(ローカル用)
 
 スクリーンショットは apply_01_... apply_02_... と番号順に保存される。
@@ -23,21 +25,30 @@ TERM_ID = "NEM-kobetu-13th-1-3"  # 13th個別お話し会 3次受付
 TARGET_NAME = os.environ.get("TARGET_NAME", "尾木波菜")
 QUANTITY = os.environ.get("QUANTITY", "5")
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
+ROUNDS = max(1, int(os.environ.get("ROUNDS", "1") or "1"))      # 何周するか
+INTERVAL = float(os.environ.get("INTERVAL", "2") or "2")         # 周と周の間の待ち時間(秒)
 DONE_WORDS = ["申込が完了", "申し込みが完了", "受け付けました", "受付が完了", "完了しました", "ありがとうございました"]
 
 _counter = 0
+_round = 1
+
+
+def start_round(r):
+    global _counter, _round
+    _round = r
+    _counter = 0
 
 
 def snap(page, label):
     """画面を番号付きで保存し、URLをログに出す"""
     global _counter
     _counter += 1
-    name = f"apply_{_counter:02d}_{label}.png"
+    name = f"apply_r{_round}_{_counter:02d}_{label}.png"
     try:
         page.screenshot(path=name, full_page=True)
     except Exception as e:  # 撮影失敗でも処理は止めない
         print(f"(スクリーンショット失敗: {e})")
-    print(f"[画面{_counter:02d}] {label} | {page.url}")
+    print(f"[{_round}周目 画面{_counter:02d}] {label} | {page.url}")
 
 
 def settle(page, ms=1500):
@@ -262,7 +273,23 @@ def main() -> int:
 
         page.on("dialog", on_dialog)
         try:
-            ok = login(page, login_id, password) and run(page)
+            ok = False
+            if login(page, login_id, password):
+                success = 0
+                for r in range(1, ROUNDS + 1):
+                    start_round(r)
+                    print(f"========== {r}周目 / 全{ROUNDS}周 ==========")
+                    if run(page):
+                        success += 1
+                        print(f"★ {r}周目 完了(ここまでの成功: {success}周)")
+                    else:
+                        print(f"■ {r}周目で止まりました。二重申込を避けるため、ここで中止します。")
+                        break
+                    if r < ROUNDS:
+                        page.wait_for_timeout(int(INTERVAL * 1000))
+                print("==============================")
+                print(f"結果: {success} / {ROUNDS} 周 成功")
+                ok = success == ROUNDS
         except Exception:
             print("[例外] 途中でエラーが発生しました:")
             traceback.print_exc()
