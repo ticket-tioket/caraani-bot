@@ -61,7 +61,7 @@ def login(page, login_id: str, password: str) -> bool:
 def main() -> int:
     login_id, password = get_credentials()
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=not os.environ.get("HEADED"), slow_mo=500)
         context = browser.new_context(locale="ja-JP")
         page = context.new_page()
         ok = login(page, login_id, password)
