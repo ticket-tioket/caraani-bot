@@ -8,9 +8,13 @@
   QUANTITY    : 枚数 (既定: 5)
   DRY_RUN     : "1" なら確認画面まで進んで止まる(申込は確定しない)
   HEADED      : "1" でブラウザを表示(ローカル用)
+
+スクリーンショットは apply_01_... apply_02_... と番号順に保存される。
+失敗した場合は、その時点の画面 apply_XX_ERROR.png とエラー内容がログに残る。
 """
 import os
 import sys
+import traceback
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 from login import login, get_credentials, is_human_check
 
@@ -21,9 +25,19 @@ QUANTITY = os.environ.get("QUANTITY", "5")
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
 DONE_WORDS = ["申込が完了", "申し込みが完了", "受け付けました", "受付が完了", "完了しました", "ありがとうございました"]
 
+_counter = 0
 
-def shot(page, name):
-    page.screenshot(path=name, full_page=True)
+
+def snap(page, label):
+    """画面を番号付きで保存し、URLをログに出す"""
+    global _counter
+    _counter += 1
+    name = f"apply_{_counter:02d}_{label}.png"
+    try:
+        page.screenshot(path=name, full_page=True)
+    except Exception as e:  # 撮影失敗でも処理は止めない
+        print(f"(スクリーンショット失敗: {e})")
+    print(f"[画面{_counter:02d}] {label} | {page.url}")
 
 
 def settle(page, ms=1500):
@@ -34,43 +48,69 @@ def settle(page, ms=1500):
     page.wait_for_timeout(ms)
 
 
+def dump_state(page):
+    """失敗時: いまの画面の文字とボタンをログに出す"""
+    try:
+        print("---- 失敗時の画面の状態 ----")
+        print(f"URL: {page.url}")
+        print(f"タイトル: {page.title()}")
+        body = page.inner_text("body")
+        print("画面の文字(先頭1500字):")
+        print(body[:1500])
+        links = page.locator("a, button").all_inner_texts()
+        print("画面上のボタン/リンク:", [t.strip() for t in links if t.strip()][:40])
+        print("----------------------------")
+    except Exception as e:
+        print(f"(画面状態の取得に失敗: {e})")
+
+
 def check_human(page, where):
     if is_human_check(page):
-        shot(page, "apply_stop_human_check.png")
+        snap(page, "STOP_human_check")
         print(f"[停止] {where}で人間確認(CAPTCHA)が表示されました。中止します。")
         return True
     return False
 
 
 def run(page) -> bool:
-    # 1. トップ → 3次受付ボタン
+    # 1. トップ
+    print("トップページを開きます...")
     page.goto(TOP_URL, wait_until="domcontentloaded")
     settle(page)
+    snap(page, "top")
+
+    # 2. 3次受付ボタン
     btn = page.locator(f'a[href*="receptionTermId={TERM_ID}"]')
     if btn.count() == 0:
-        shot(page, "apply_top.png")
-        print("[失敗] 3次受付のボタンが見つかりません(受付期間外の可能性)。apply_top.png を確認してください。")
+        snap(page, "ERROR_3rd_button_not_found")
+        dump_state(page)
+        print("[失敗] 3次受付のボタンが見つかりません(受付期間外の可能性)。")
         return False
     print("3次受付ボタンを押します...")
     btn.first.click()
     settle(page)
+    snap(page, "after_3rd_button")
     if check_human(page, "受付ページ"):
         return False
 
-    # 2. 同意チェック → 抽選申込ページへ
+    # 3. 同意チェック → 抽選申込ページへ
+    print("同意にチェックを入れます...")
     page.locator("input.p-lottery-form__agree-checkbox").check()
-    shot(page, "apply_1_agree.png")
+    snap(page, "agree_checked")
+    print("「抽選申込ページへ」を押します...")
     page.locator("a.p-lottery-form__entry-btn--arrow").click()
     settle(page)
+    snap(page, "after_to_apply_page")
 
-    # 3. 対象メンバーの枚数選択(完売していない=selectがある枠のみ)
+    # 4. 対象メンバーの枚数選択(完売していない=selectがある枠のみ)
     page.wait_for_selector(".p-lottery-form__result-item", timeout=15000)
     items = page.locator(".p-lottery-form__result-item").filter(has_text=TARGET_NAME).filter(
         has=page.locator("select")
     )
     n = items.count()
     if n == 0:
-        shot(page, "apply_2_list.png")
+        snap(page, "ERROR_no_target_items")
+        dump_state(page)
         print(f"[失敗] {TARGET_NAME} の申し込み可能な枠が見つかりません(全て完売の可能性)。")
         return False
     print(f"{TARGET_NAME} の申込可能枠: {n}件 → 各 {QUANTITY} 枚を選択します")
@@ -79,15 +119,17 @@ def run(page) -> bool:
         title = item.locator(".p-lottery-form__result-title").inner_text()
         item.locator("select").select_option(QUANTITY)
         print(f"  選択: {title} → {QUANTITY}枚")
-    shot(page, "apply_2_list.png")
+    snap(page, "quantity_selected")
 
-    # 4. 確認画面へ
+    # 5. 確認画面へ
+    print("「確認画面へ」を押します...")
     page.locator("a.p-lottery-form__entry-btn--confirm").click()
     settle(page)
-    shot(page, "apply_3_confirm.png")
+    snap(page, "confirm_page")
     body = page.inner_text("body")
     if TARGET_NAME not in body:
-        print("[失敗] 確認画面に対象メンバーが表示されていません。apply_3_confirm.png を確認してください。")
+        dump_state(page)
+        print("[失敗] 確認画面に対象メンバーが表示されていません。")
         return False
     print("確認画面に到達しました。")
 
@@ -95,15 +137,15 @@ def run(page) -> bool:
         print("[テスト実行] DRY_RUN=1 のため、確認画面で停止しました。申込は確定していません。")
         return True
 
-    # 5. この内容で申込む
+    # 6. この内容で申込む
     if check_human(page, "確認画面"):
         return False
     print("「この内容で申込む」を押します...")
     page.get_by_text("この内容で申込む").first.click()
     settle(page, 2500)
-    shot(page, "apply_4_done.png")
+    snap(page, "after_submit")
 
-    # 6. 申込完了の確認
+    # 7. 申込完了の確認
     text = page.inner_text("body")
     hit = [w for w in DONE_WORDS if w in text]
     print("---- 申込後の状態 ----")
@@ -114,18 +156,28 @@ def run(page) -> bool:
     if hit:
         print("[成功] 申し込みが完了したと判断しました。")
         return True
-    print("[要確認] 完了の文言を確認できません。apply_4_done.png を確認してください。")
+    dump_state(page)
+    print("[要確認] 完了の文言を確認できません。最後の画像を確認してください。")
     return False
 
 
 def main() -> int:
     login_id, password = get_credentials()
     headed = bool(os.environ.get("HEADED"))
+    ok = False
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not headed, slow_mo=300 if headed else 0)
         context = browser.new_context(locale="ja-JP", viewport={"width": 1280, "height": 900})
         page = context.new_page()
-        ok = login(page, login_id, password) and run(page)
+        page.set_default_timeout(15000)
+        try:
+            ok = login(page, login_id, password) and run(page)
+        except Exception:
+            print("[例外] 途中でエラーが発生しました:")
+            traceback.print_exc()
+            snap(page, "ERROR")
+            dump_state(page)
+            ok = False
         if headed:
             page.wait_for_timeout(5000)
         browser.close()
