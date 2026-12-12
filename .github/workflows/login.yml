@@ -2,11 +2,27 @@ name: login-test
 
 on:
   workflow_dispatch:
+    inputs:
+      login_id:
+        description: "メールアドレス"
+        required: true
+        type: string
+      password:
+        description: "パスワード"
+        required: true
+        type: string
 
 jobs:
   login:
     runs-on: ubuntu-latest
+    env:
+      CARAANI_ID: ${{ inputs.login_id }}
+      CARAANI_PASSWORD: ${{ inputs.password }}
     steps:
+      - name: 入力値をログ上で伏せる
+        run: |
+          echo "::add-mask::$CARAANI_ID"
+          echo "::add-mask::$CARAANI_PASSWORD"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -14,9 +30,6 @@ jobs:
       - run: pip install -r requirements.txt
       - run: playwright install --with-deps chromium
       - name: ログイン実行
-        env:
-          CARAANI_ID: ${{ secrets.CARAANI_ID }}
-          CARAANI_PASSWORD: ${{ secrets.CARAANI_PASSWORD }}
         run: python login.py
       - name: 結果のスクリーンショットを保存
         if: always()
