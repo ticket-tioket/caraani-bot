@@ -95,7 +95,20 @@ def run(page) -> bool:
 
     # 3. 同意チェック → 抽選申込ページへ
     print("同意にチェックを入れます...")
-    page.locator("input.p-lottery-form__agree-checkbox").check()
+    # 見た目用の span で作られたチェック欄の可能性があるので、ラベル全体を押す
+    cb = page.locator("input.p-lottery-form__agree-checkbox")
+    page.locator("label.p-lottery-form__agree-label").click()
+    page.wait_for_timeout(500)
+    if not cb.is_checked():
+        cb.check(force=True)  # 直接押してみる
+    if not cb.is_checked():
+        # それでもだめなら、値を直接変えて画面側に通知する
+        cb.evaluate(
+            "el => { el.checked = true;"
+            " el.dispatchEvent(new Event('input', {bubbles: true}));"
+            " el.dispatchEvent(new Event('change', {bubbles: true})); }"
+        )
+    print(f"同意チェックの状態: {cb.is_checked()}")
     snap(page, "agree_checked")
     print("「抽選申込ページへ」を押します...")
     page.locator("a.p-lottery-form__entry-btn--arrow").click()
