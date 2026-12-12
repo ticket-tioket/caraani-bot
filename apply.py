@@ -111,9 +111,47 @@ def run(page) -> bool:
     print(f"同意チェックの状態: {cb.is_checked()}")
     snap(page, "agree_checked")
     print("「抽選申込ページへ」を押します...")
-    page.locator("a.p-lottery-form__entry-btn--arrow").click()
-    settle(page)
+    btn = page.locator("a.p-lottery-form__entry-btn--arrow")
+    print("ボタンの状態:", btn.evaluate("el => el.outerHTML.slice(0, 300)"))
+    btn.scroll_into_view_if_needed()
+    try:  # ボタンが押せる状態(pointer-events が無効でない)になるのを待つ
+        page.wait_for_function(
+            "() => { const e = document.querySelector('a.p-lottery-form__entry-btn--arrow');"
+            " return e && getComputedStyle(e).pointerEvents !== 'none'; }",
+            timeout=5000,
+        )
+    except PWTimeout:
+        print("(ボタンが有効にならないまま進みます。同意チェックが画面側に伝わっていない可能性)")
+
+    def moved():  # 申込ページ(枠の一覧)に切り替わったか
+        return page.locator(".p-lottery-form__result-item").count() > 0
+
+    methods = [
+        ("通常クリック", lambda: btn.click(timeout=5000)),
+        ("強制クリック", lambda: btn.click(force=True, timeout=5000)),
+        ("JSでクリック", lambda: btn.evaluate("el => el.click()")),
+        ("クリックイベント送出", lambda: btn.dispatch_event("click")),
+    ]
+    advanced = False
+    for name, fn in methods:
+        try:
+            fn()
+            print(f"  {name}: 実行しました")
+        except Exception as e:
+            print(f"  {name}: 失敗 ({str(e).splitlines()[0]})")
+            continue
+        settle(page, 1500)
+        if moved():
+            print(f"  → {name} で次のページに進みました")
+            advanced = True
+            break
+        print(f"  → {name} では画面が切り替わりませんでした")
     snap(page, "after_to_apply_page")
+    if not advanced:
+        snap(page, "ERROR_cannot_press_to_apply")
+        dump_state(page)
+        print("[失敗] 「抽選申込ページへ」を押しても次のページに進めません。")
+        return False
 
     # 4. 対象メンバーの枚数選択(完売していない=selectがある枠のみ)
     page.wait_for_selector(".p-lottery-form__result-item", timeout=15000)
