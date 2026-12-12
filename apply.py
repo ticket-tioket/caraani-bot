@@ -4,6 +4,8 @@
 
 環境変数:
   CARAANI_ID / CARAANI_PASSWORD : ログイン情報(なければ実行時に入力)
+  EVENT_TITLE : イベント名 (既定: 13th個別お話し会)
+  RECEPTION_LABEL : 受付ボタンの文字 (既定: 3次受付)
   TARGET_NAME : 対象メンバー名 (既定: 尾木波菜)
   QUANTITY    : 枚数 (既定: 5)
   DRY_RUN     : "1" なら確認画面まで進んで止まる(申込は確定しない)
@@ -21,7 +23,8 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 from login import login, get_credentials, is_human_check
 
 TOP_URL = "https://not-equal-me.chara-ani.com/"
-TERM_ID = "NEM-kobetu-13th-1-3"  # 13th個別お話し会 3次受付
+EVENT_TITLE = os.environ.get("EVENT_TITLE", "13th個別お話し会")       # トップページのイベント名
+RECEPTION_LABEL = os.environ.get("RECEPTION_LABEL", "3次受付")         # 押す受付ボタンの文字
 TARGET_NAME = os.environ.get("TARGET_NAME", "尾木波菜")
 QUANTITY = os.environ.get("QUANTITY", "5")
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
@@ -91,13 +94,19 @@ def run(page) -> bool:
     snap(page, "top")
 
     # 2. 3次受付ボタン
-    btn = page.locator(f'a[href*="receptionTermId={TERM_ID}"]')
+    print(f"対象イベント: {EVENT_TITLE} / 受付: {RECEPTION_LABEL}")
+    card = page.locator(".m-events__card").filter(
+        has=page.locator(".m-events__cardTitle", has_text=EVENT_TITLE)
+    )
+    btn = card.locator("a.m-pill").filter(has_text=RECEPTION_LABEL)
     if btn.count() == 0:
-        snap(page, "ERROR_3rd_button_not_found")
+        snap(page, "ERROR_reception_button_not_found")
         dump_state(page)
-        print("[失敗] 3次受付のボタンが見つかりません(受付期間外の可能性)。")
+        titles = page.locator(".m-events__cardTitle").all_inner_texts()
+        print(f"トップページにあるイベント: {titles}")
+        print(f"[失敗] 「{EVENT_TITLE}」の「{RECEPTION_LABEL}」ボタンが見つかりません(受付期間外、またはイベント名の違いの可能性)。")
         return False
-    print("3次受付ボタンを押します...")
+    print(f"「{EVENT_TITLE}」の「{RECEPTION_LABEL}」ボタンを押します...")
     btn.first.click()
     settle(page)
     snap(page, "after_3rd_button")
