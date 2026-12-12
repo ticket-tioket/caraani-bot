@@ -26,13 +26,18 @@ on:
         required: true
         default: "3次受付"
         type: string
-      target_name:
-        description: "対象メンバー名"
+      orders:
+        description: "申込内容 例) 尾木波菜:3+4:5,鈴木瞳美:4:3,櫻井もも (名前:部:枚数 を , で区切る。部・枚数は省略可)"
         required: true
         default: "尾木波菜"
         type: string
+      dates:
+        description: "日程の絞り込み 例) 2/21,3/22 (空欄なら全日程)"
+        required: false
+        default: ""
+        type: string
       quantity:
-        description: "枚数(1〜5)"
+        description: "枚数の既定値(1〜5)。申込内容で枚数を省略したメンバーに使う"
         required: true
         default: "5"
         type: string
@@ -61,7 +66,8 @@ jobs:
       CARAANI_PASSWORD: ${{ inputs.password }}
       EVENT_TITLE: ${{ inputs.event_title }}
       RECEPTION_LABEL: ${{ inputs.reception_label }}
-      TARGET_NAME: ${{ inputs.target_name }}
+      ORDERS: ${{ inputs.orders }}
+      DATES: ${{ inputs.dates }}
       QUANTITY: ${{ inputs.quantity }}
       ROUNDS: ${{ inputs.rounds }}
       INTERVAL: ${{ inputs.interval }}
