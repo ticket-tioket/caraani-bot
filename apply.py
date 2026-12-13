@@ -266,7 +266,7 @@ def run(page) -> bool:
                 continue
             if parts and not any(f"第{p}部" in t for p in parts):
                 continue
-            if venue and ("@" + venue) not in t:
+            if venue and venue not in t:   # 会場(@幕張 など)や種別(【2S写真会】 など)
                 continue
             matched_orders.add(idx)
             if item.locator("select").count() == 0:
