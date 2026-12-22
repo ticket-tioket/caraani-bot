@@ -27,6 +27,7 @@
 import os
 import re
 import sys
+import time
 import traceback
 import unicodedata
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
@@ -104,10 +105,18 @@ _counter = 0
 _round = 1
 
 
+_t0 = time.time()
+
+
 def start_round(r):
-    global _counter, _round
+    global _counter, _round, _t0
     _round = r
     _counter = 0
+    _t0 = time.time()
+
+
+def lap():
+    return f"+{time.time() - _t0:.1f}秒"
 
 
 def snap(page, label):
@@ -115,16 +124,19 @@ def snap(page, label):
     global _counter
     _counter += 1
     name = f"apply_r{_round}_{_counter:02d}_{label}.png"
-    try:
-        page.screenshot(path=name, full_page=True)
-    except Exception as e:  # 撮影失敗でも処理は止めない
-        print(f"(スクリーンショット失敗: {e})")
-    print(f"[{_round}周目 画面{_counter:02d}] {label} | {page.url}")
+    important = label.startswith(("ERROR", "STOP")) or label == "after_submit"
+    if _round == 1 or important:   # 1周目はすべて撮る。2周目以降は速さのため、失敗時と申込後だけ撮る
+        try:
+            page.screenshot(path=name, full_page=(_round == 1 or label.startswith(("ERROR", "STOP"))))
+        except Exception as e:  # 撮影失敗でも処理は止めない
+            print(f"(スクリーンショット失敗: {e})")
+    print(f"[{_round}周目 画面{_counter:02d} {lap()}] {label} | {page.url}")
 
 
-def settle(page, ms=1500):
+def settle(page, ms=300):
+    # 通信が落ち着くのを待つ。ずっと通信している画面でも、長く待たない
     try:
-        page.wait_for_load_state("networkidle", timeout=15000)
+        page.wait_for_load_state("networkidle", timeout=3000)
     except PWTimeout:
         pass
     page.wait_for_timeout(ms)
@@ -158,7 +170,10 @@ def run(page) -> bool:
     # 1. トップ
     print("トップページを開きます...")
     page.goto(TOP_URL, wait_until="domcontentloaded")
-    settle(page)
+    try:  # イベントの受付ボタンが描画されるまで待つ
+        page.wait_for_selector(".m-events__card a.m-pill", timeout=10000)
+    except PWTimeout:
+        pass
     snap(page, "top")
 
     # 2. 3次受付ボタン
@@ -176,7 +191,10 @@ def run(page) -> bool:
         return False
     print(f"「{EVENT_TITLE}」の「{RECEPTION_LABEL}」ボタンを押します...")
     btn.first.click()
-    settle(page)
+    try:
+        page.wait_for_selector("label.p-lottery-form__agree-label", timeout=10000)
+    except PWTimeout:
+        pass
     snap(page, "after_3rd_button")
     if check_human(page, "受付ページ"):
         return False
@@ -186,7 +204,7 @@ def run(page) -> bool:
     # 見た目用の span で作られたチェック欄の可能性があるので、ラベル全体を押す
     cb = page.locator("input.p-lottery-form__agree-checkbox")
     page.locator("label.p-lottery-form__agree-label").click()
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(200)
     if not cb.is_checked():
         cb.check(force=True)  # 直接押してみる
     if not cb.is_checked():
@@ -212,8 +230,12 @@ def run(page) -> bool:
     except PWTimeout:
         print("(ボタンが有効にならないまま進みます。同意チェックが画面側に伝わっていない可能性)")
 
-    def moved():  # 申込ページ(枠の一覧)に切り替わったか
-        return page.locator(".p-lottery-form__result-item").count() > 0
+    def moved():  # 申込ページ(枠の一覧)に切り替わったか(出るまで最大6秒待つ)
+        try:
+            page.wait_for_selector(".p-lottery-form__result-item", state="visible", timeout=6000)
+            return True
+        except PWTimeout:
+            return False
 
     methods = [
         ("通常クリック", lambda: btn.click(timeout=5000)),
@@ -229,7 +251,6 @@ def run(page) -> bool:
         except Exception as e:
             print(f"  {name}: 失敗 ({str(e).splitlines()[0]})")
             continue
-        settle(page, 1500)
         if moved():
             print(f"  → {name} で次のページに進みました")
             advanced = True
@@ -251,12 +272,16 @@ def run(page) -> bool:
     if DATES:
         print(f"  日程: {', '.join(DATES)}")
     all_items = page.locator(".p-lottery-form__result-item")
+    # 一覧のタイトルと「選べるか(selectがあるか)」を、1回の読み取りでまとめて取る(速くするため)
+    rows = page.eval_on_selector_all(
+        ".p-lottery-form__result-item",
+        "els => els.map(e => [(e.querySelector('.p-lottery-form__result-title') || {}).innerText || '', !!e.querySelector('select')])",
+    )
     selected = []      # (タイトル, 枚数)
     soldout = []       # 指定に合うが完売の枠
     matched_orders = set()
-    for i in range(all_items.count()):
-        item = all_items.nth(i)
-        title = item.locator(".p-lottery-form__result-title").inner_text().strip()
+    for i, (title, has_select) in enumerate(rows):
+        title = title.strip()
         t = norm(title)
         if DATES and not any(t.startswith(d + "(") or t.startswith(d + "（") for d in DATES):
             continue
@@ -270,11 +295,11 @@ def run(page) -> bool:
             if venue and venue not in t:   # 会場(@幕張 など)や種別(【2S写真会】 など)
                 continue
             matched_orders.add(idx)
-            if item.locator("select").count() == 0:
+            if not has_select:
                 soldout.append(title)
             else:
                 try:
-                    item.locator("select").select_option(qty)
+                    all_items.nth(i).locator("select").select_option(qty)
                     selected.append((title, qty))
                     print(f"  選択: {title} → {qty}枚")
                 except Exception as e:
@@ -300,7 +325,10 @@ def run(page) -> bool:
     # 5. 確認画面へ
     print("「確認画面へ」を押します...")
     page.locator("a.p-lottery-form__entry-btn--confirm").filter(has_text="確認画面へ").click()
-    settle(page)
+    try:  # 確認画面の「この内容で申込む」が見えるまで待つ
+        page.wait_for_selector("a.p-lottery-form__entry-btn:has-text('この内容で申込む')", state="visible", timeout=10000)
+    except PWTimeout:
+        pass
     snap(page, "confirm_page")
     body = page.inner_text("body")
     missing = [t_ for t_, _ in selected if norm(t_) not in norm(body)]
@@ -351,16 +379,23 @@ def run(page) -> bool:
         except Exception as e:
             print(f"  {name}: 失敗 ({str(e).splitlines()[0]})")
             continue
-        settle(page, 3000)
+        for _ in range(30):   # 申込が進むまで最大6秒、0.2秒おきに確認
+            if submitted():
+                break
+            page.wait_for_timeout(200)
         if submitted():
             print(f"  → {name} で申込が進みました(これ以上は押しません)")
             break
         print(f"  → {name} では画面が切り替わりませんでした")
+    # 7. 申込完了の確認(完了の文言が出るまで最大8秒待つ)
+    text, hit = "", []
+    for _ in range(40):
+        text = page.inner_text("body")
+        hit = [w for w in DONE_WORDS if w in text]
+        if hit:
+            break
+        page.wait_for_timeout(200)
     snap(page, "after_submit")
-
-    # 7. 申込完了の確認
-    text = page.inner_text("body")
-    hit = [w for w in DONE_WORDS if w in text]
     print("---- 申込後の状態 ----")
     print(f"URL : {page.url}")
     print(f"タイトル : {page.title()}")
@@ -398,7 +433,7 @@ def main() -> int:
                     print(f"========== {r}周目 / 全{ROUNDS}周 ==========")
                     if run(page):
                         success += 1
-                        print(f"★ {r}周目 完了(ここまでの成功: {success}周)")
+                        print(f"★ {r}周目 完了(ここまでの成功: {success}周 / この周の所要 {lap()})")
                     else:
                         print(f"■ {r}周目で止まりました。二重申込を避けるため、ここで中止します。")
                         break
