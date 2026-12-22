@@ -34,7 +34,7 @@ from login import login, get_credentials, is_human_check
 
 TOP_URL = "https://not-equal-me.chara-ani.com/"
 EVENT_TITLE = os.environ.get("EVENT_TITLE", "13th個別お話し会")       # トップページのイベント名
-RECEPTION_LABEL = os.environ.get("RECEPTION_LABEL", "3次受付")         # 押す受付ボタンの文字
+RECEPTION_LABEL = os.environ.get("RECEPTION_LABEL", "第2販売 3次受付")         # 押す受付ボタンの文字
 TARGET_NAME = os.environ.get("TARGET_NAME", "尾木波菜")
 QUANTITY = os.environ.get("QUANTITY", "5") or "5"
 ORDERS_SPEC = os.environ.get("ORDERS", "").strip() or TARGET_NAME
@@ -87,7 +87,8 @@ def parse_slots(spec: str):
         if len(f) < 5:
             raise ValueError(f"申込枠の書き方が違います: {chunk}(日付|メンバー|部|会場|枚数)")
         date, name, part, venue, qty = f[:5]
-        out.append((date, name, [part.replace("第", "").replace("部", "")], venue, qty))
+        p_ = part.replace("第", "").replace("部", "").strip()   # 部がない選択肢(スプリングパーティー等)は空
+        out.append((date, name, [p_] if p_ else [], venue, qty))
     return out
 
 
